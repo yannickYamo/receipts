@@ -6,6 +6,7 @@ import pytest
 
 from receipts import Claim, Ledger, check_claims
 from receipts.cli import main
+from receipts.fetch import FetchError
 from receipts.text import figures_in, html_to_text, quote_passage
 
 TILE = (
@@ -157,3 +158,67 @@ def test_the_version_is_printed(capsys):
     with pytest.raises(SystemExit) as stop:
         main(["--version"])
     assert stop.value.code == 0 and capsys.readouterr().out.startswith("receipts ")
+
+
+PAGE = "Acme Pro costs $49 per user per month. " + "Acme is a help desk for support teams. " * 8
+
+
+@pytest.fixture
+def web(monkeypatch):
+    asked: list[str] = []
+
+    def fake_fetch(url, **kw):
+        asked.append(url)
+        if "refused" in url:
+            raise FetchError("the site answered 403")
+        return "Acme pricing", PAGE
+
+    monkeypatch.setattr("receipts.ledger.fetch", fake_fetch)
+    return asked
+
+
+def by_url(tmp_path, *urls):
+    claims = [
+        {
+            "text": "Acme Pro costs $49 per user.",
+            "quote": "Acme Pro costs $49 per user per month",
+            "url": u,
+            "subject": "Acme",
+        }
+        for u in urls
+    ]
+    (tmp_path / "c.json").write_text(json.dumps(claims))
+    return str(tmp_path / "c.json")
+
+
+def test_a_claim_names_its_page_by_address_and_the_check_reads_it_once(web, tmp_path, capsys):
+    url = "https://acme.example/pricing"
+    assert main(["check", by_url(tmp_path, url, url), "--code-only"]) == 0
+    assert web == [url]  # two claims, one page, one fetch
+    out = capsys.readouterr().out
+    assert out.count("PASS") == 2 and f"{url}  read 20" in out
+
+
+def test_a_page_that_cannot_be_read_cuts_its_claims_and_says_why(web, tmp_path, capsys):
+    assert (
+        main(["check", by_url(tmp_path, "https://acme.example/pricing", "https://refused.example/"), "--code-only"])
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert "could not read https://refused.example/: the site answered 403" in captured.err
+    assert "PASS c1" in captured.out and "CUT  c2" in captured.out
+    assert "https://refused.example/ could not be read: the site answered 403" in captured.out
+
+
+def test_pages_read_for_a_check_are_kept_in_the_ledger_and_not_read_again(web, tmp_path):
+    url, ledger = "https://acme.example/pricing", str(tmp_path / "l.json")
+    assert main(["check", by_url(tmp_path, url), "--ledger", ledger, "--code-only"]) == 0
+    assert main(["check", by_url(tmp_path, url), "--ledger", ledger, "--code-only"]) == 0
+    assert web == [url] and [e.url for e in Ledger.load(ledger).values()] == [url]
+
+
+def test_claims_that_name_no_page_need_a_ledger(web, files, tmp_path, capsys):
+    assert main(["check", str(files / "c.json"), "--code-only"]) == 2
+    assert 'give each claim a "url"' in capsys.readouterr().err
+    assert main(["check", str(files / "c.json"), "--ledger", str(tmp_path / "none.json"), "--code-only"]) == 2
+    assert web == []

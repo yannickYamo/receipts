@@ -19,6 +19,10 @@ been run again; rounds 1 and 2 and both red-team sets replay to the same numbers
 
 ### The command line
 
+- A claim can name its page by `url`, and `receipts check claims.json` reads the pages itself, each
+  once. `--ledger` is no longer needed; with it, the pages read are kept and not read again. A page
+  that cannot be read cuts its claims, with the reason. The README has the prompt that asks an agent
+  for claims in this shape.
 - `receipts check` prints each claim that stands with its quote, its page and the date it was read.
   `--json` carries the claim's text, its quote and the date too.
 - Without the `claude` command the check stops before any work and names the three other ways to

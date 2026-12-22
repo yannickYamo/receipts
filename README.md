@@ -34,45 +34,54 @@ pip install "git+https://github.com/yannickYamo/receipts@v0.3.0"
 
 To work on it, or to run the evals, clone it and `pip install -e ".[dev,mcp]"`.
 
-`check` runs **both** stages by default: the code check, then the reader. The reader runs on the local `claude` command (a Claude Code login), against the Anthropic API with `--backend anthropic`, or against any API that speaks OpenAI's chat completions, such as OpenAI or xAI, with `--backend openai --reader-model <model>`. The claims themselves can come from any model. The reader's measured rates are for claude-haiku-4-5 only. If your `claude` setup does not serve the short name `haiku`, pass a full model id: `--reader-model claude-haiku-4-5`. If the reader can't run, the claim is cut, not passed.
-
-There's a `--code-only` flag: no model, runs anywhere, free. It's weaker, and that stage alone failed its own test, so the output says so when you use it.
-
-Read a page into a ledger. The first thing printed is the page's id:
-
-```bash
-receipts fetch https://www.freshworks.com/freshdesk/pricing/ --ledger ledger.json
-```
+Two steps. First, ask your agent for its claims as a JSON list. Add this to the end of its prompt:
 
 ```text
-e5db17199  https://www.freshworks.com/freshdesk/pricing/  (8,389 characters)
+For every factual claim you make, add an entry to a JSON list:
+{"text": the claim as one sentence,
+ "quote": the words copied exactly from the page that state it,
+ "url": the address of that page,
+ "subject": the product or company the claim is about}
+Copy each quote from the page character for character, from one sentence. When a table puts a name
+and its value on separate lines, quote both lines with " ... " between them, in the order the page
+has them. Leave out any claim you cannot quote. Return only the JSON list.
 ```
 
-The claims are a JSON file, and this is the shape to ask your agent for. Each claim has the sentence, a quote copied from the page, the id of that page, and the product or company it is about. A claim with no `subject` is cut. A quote that joins two lines of a table puts ` ... ` between them, in the order the page has them:
+Save what it returns as `claims.json`:
 
 ```json
 [
- {"id": "a", "text": "Freshdesk Growth costs $19 per agent per month, billed annually.",
-  "quote": "Growth ... $19 /agent/month, billed annually", "evidence_id": "e5db17199", "subject": "Freshdesk"},
- {"id": "b", "text": "Freshdesk Growth costs $15 per agent per month, billed annually.",
-  "quote": "Growth ... $19 /agent/month, billed annually", "evidence_id": "e5db17199", "subject": "Freshdesk"}
+ {"text": "Freshdesk Growth costs $19 per agent per month, billed annually.",
+  "quote": "Growth ... $19 /agent/month, billed annually",
+  "url": "https://www.freshworks.com/freshdesk/pricing/", "subject": "Freshdesk"},
+ {"text": "Freshdesk Growth costs $15 per agent per month, billed annually.",
+  "quote": "Growth ... $19 /agent/month, billed annually",
+  "url": "https://www.freshworks.com/freshdesk/pricing/", "subject": "Freshdesk"}
 ]
 ```
 
+Then check it. Code reads each page the claims name, once, and checks every claim against it:
+
 ```bash
-receipts check claims.json --ledger ledger.json
+receipts check claims.json
 ```
 
 ```text
-PASS a  Freshdesk Growth costs $19 per agent per month, billed annually.
+PASS c1  Freshdesk Growth costs $19 per agent per month, billed annually.
        "Growth ... $19 /agent/month, billed annually"
        https://www.freshworks.com/freshdesk/pricing/  read 2026-12-22
-CUT  b  Freshdesk Growth costs $15 per agent per month, billed annually.
+CUT  c2  Freshdesk Growth costs $15 per agent per month, billed annually.
        the claim states a figure the quote does not (15)
 
 1 of 2 supported, 1 cut
 code check, then reader (claude-code (haiku), prompt 3e63cca8)
 ```
+
+A claim with no `subject` is cut, and so is a claim whose page could not be read. Add `--ledger pages.json` to keep the pages that were read: the next check uses them as they were, with their date, and reads only the new ones. `receipts fetch` and `receipts add` put pages into that file by hand, and a claim can name one by its id with `evidence_id` in place of `url`.
+
+`check` runs **both** stages by default: the code check, then the reader. The reader runs on the local `claude` command (a Claude Code login), against the Anthropic API with `--backend anthropic`, or against any API that speaks OpenAI's chat completions, such as OpenAI or xAI, with `--backend openai --reader-model <model>`. The claims themselves can come from any model. The reader's measured rates are for claude-haiku-4-5 only. If your `claude` setup does not serve the short name `haiku`, pass a full model id: `--reader-model claude-haiku-4-5`. If the reader can't run, the claim is cut, not passed.
+
+There's a `--code-only` flag: no model, runs anywhere, free. It's weaker, and that stage alone failed its own test, so the output says so when you use it.
 
 The CLI exits 1 when any claim is unsupported, so it can stop a pipeline. It exits 3, and says why, when the reader gave no answer. `--json` gives the same result as data, each claim with its quote, its link and the date the page was read.
 
