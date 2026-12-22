@@ -29,7 +29,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 
 from .text import html_to_text
 
-USER_AGENT = "claim-receipts/0.1 (evidence fetcher; one request per page)"
+USER_AGENT = "claim-receipts/0.3 (evidence fetcher; one request per page)"
 MAX_BYTES = 3_000_000
 
 

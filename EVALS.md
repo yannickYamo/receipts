@@ -4,7 +4,7 @@
 
 ## Round 3: the reader in 0.2.0
 
-The plan, its amendment and the sentence each outcome would put in the README were written before any run (`studies/ROUND3_PREREGISTRATION.md`). The full record is in `studies/RESULTS.md`, section 8. One thing sets this round apart from the earlier ones: the files of its runs are not in this repository, so these numbers cannot be rebuilt from it the way every earlier number can.
+The plan, its amendment and the sentence each outcome would put in the README were written before any run (`studies/ROUND3_PREREGISTRATION.md`). The full record is in `studies/RESULTS.md`, section 8. One thing sets this round apart from the earlier ones: the files of its runs are not in this repository, so these numbers cannot be rebuilt from it the way every earlier number can. The round was run on 0.2.0. Version 0.3.0 changed how a page's text is read and how a figure beside a range is read (`CHANGELOG.md`); the earlier sets replay to the same numbers on it, and this round has not been run again.
 
 | Measure | Bar set before the run | Result | |
 |---|---|---|---|

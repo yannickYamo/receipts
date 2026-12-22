@@ -29,30 +29,61 @@ If your agent's output only ever gets read by you, and nobody acts on it, you pr
 ## How to use it
 
 ```bash
-pip install "git+https://github.com/yannickYamo/receipts@v0.2.0"
+pip install "git+https://github.com/yannickYamo/receipts@v0.3.0"
 ```
 
 To work on it, or to run the evals, clone it and `pip install -e ".[dev,mcp]"`.
 
-`check` runs **both** stages by default: the code check, then the reader. The reader runs on the local `claude` command (a Claude Code login), against the Anthropic API with `--backend anthropic`, or against any API that speaks OpenAI's chat completions, such as OpenAI or xAI, with `--backend openai --reader-model <model>`. The claims themselves can come from any model. The reader's measured rates are for claude-haiku-4-5 only. If your `claude` setup does not serve the short name `haiku`, pass a full model id: `--reader-model claude-haiku-4-5`. If the reader can't run, the claim is cut, not passed.
+Two steps. First, ask your agent for its claims as a JSON list. Add this to the end of its prompt:
 
-There's a `--code-only` flag: no model, runs anywhere, free. It's weaker, and that stage alone failed its own test, so the output says so when you use it.
+```text
+For every factual claim you make, add an entry to a JSON list:
+{"text": the claim as one sentence,
+ "quote": the words copied exactly from the page that state it,
+ "url": the address of that page,
+ "subject": the product or company the claim is about}
+Copy each quote from the page character for character, from one sentence. When a table puts a name
+and its value on separate lines, quote both lines with " ... " between them, in the order the page
+has them. Leave out any claim you cannot quote. Return only the JSON list.
+```
 
-The CLI exits 1 when any claim is unsupported, so it can stop a pipeline. It exits 3, and says why, when the reader gave no answer:
+Save what it returns as `claims.json`:
+
+```json
+[
+ {"text": "Freshdesk Growth costs $19 per agent per month, billed annually.",
+  "quote": "Growth ... $19 /agent/month, billed annually",
+  "url": "https://www.freshworks.com/freshdesk/pricing/", "subject": "Freshdesk"},
+ {"text": "Freshdesk Growth costs $15 per agent per month, billed annually.",
+  "quote": "Growth ... $19 /agent/month, billed annually",
+  "url": "https://www.freshworks.com/freshdesk/pricing/", "subject": "Freshdesk"}
+]
+```
+
+Then check it. Code reads each page the claims name, once, and checks every claim against it:
 
 ```bash
-receipts fetch https://www.freshworks.com/freshdesk/pricing/ --ledger ledger.json
-receipts check claims.json --ledger ledger.json
+receipts check claims.json
 ```
 
 ```text
-PASS a  Freshdesk Growth plan costs $19/agent/month, billed annually.
-CUT  b  Freshdesk Growth plan costs $15/agent/month, billed annually.
+PASS c1  Freshdesk Growth costs $19 per agent per month, billed annually.
+       "Growth ... $19 /agent/month, billed annually"
+       https://www.freshworks.com/freshdesk/pricing/  read 2026-12-22
+CUT  c2  Freshdesk Growth costs $15 per agent per month, billed annually.
        the claim states a figure the quote does not (15)
 
 1 of 2 supported, 1 cut
 code check, then reader (claude-code (haiku), prompt 3e63cca8)
 ```
+
+A claim with no `subject` is cut, and so is a claim whose page could not be read. Add `--ledger pages.json` to keep the pages that were read: the next check uses them as they were, with their date, and reads only the new ones. `receipts fetch` and `receipts add` put pages into that file by hand, and a claim can name one by its id with `evidence_id` in place of `url`.
+
+`check` runs **both** stages by default: the code check, then the reader. The reader runs on the local `claude` command (a Claude Code login), against the Anthropic API with `--backend anthropic`, or against any API that speaks OpenAI's chat completions, such as OpenAI or xAI, with `--backend openai --reader-model <model>`. The claims themselves can come from any model. The reader's measured rates are for claude-haiku-4-5 only. If your `claude` setup does not serve the short name `haiku`, pass a full model id: `--reader-model claude-haiku-4-5`. If the reader can't run, the claim is cut, not passed.
+
+There's a `--code-only` flag: no model, runs anywhere, free. It's weaker, and that stage alone failed its own test, so the output says so when you use it.
+
+The CLI exits 1 when any claim is unsupported, so it can stop a pipeline. It exits 3, and says why, when the reader gave no answer. `--json` gives the same result as data, each claim with its quote, its link and the date the page was read.
 
 From Python:
 
@@ -190,7 +221,7 @@ Some pages can't be read, and it doesn't try to get round a site that says no. T
 
 A ledger file is trusted input. Loading refuses page text that no longer matches its hash, which catches an edit or a damaged file, but whoever can edit the text can edit the hash. The MCP server fetches addresses a model chose; private and local addresses are refused, and the connection goes to the address that was checked, so a host can't answer one thing to the check and another to the fetch.
 
-What was tested, what passed and what failed, with the failures kept in, is in [EVALS.md](EVALS.md). The results for the reader in this version are round 3, and EVALS.md says which reader each number is for.
+What was tested, what passed and what failed, with the failures kept in, is in [EVALS.md](EVALS.md). The reader in this version is the one round 3 measured, and EVALS.md says which reader each number is for. Round 3 was run on 0.2.0. Two fixes since then make the code check keep true claims it used to cut, both listed in [CHANGELOG.md](CHANGELOG.md). The saved sets give the same numbers with them, and round 3 has not been run again.
 
 ## Structure
 

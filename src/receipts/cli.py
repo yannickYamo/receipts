@@ -1,6 +1,8 @@
 """The command line.
 
-receipts check claims.json --ledger ledger.json     both stages; exit 1 when any claim is unsupported
+receipts check claims.json                          both stages; exit 1 when any claim is unsupported
+                                                    (each claim names its page by "url"; code reads it)
+receipts check claims.json --ledger ledger.json     the same, against pages already read; new pages are added
 receipts check claims.json --ledger l.json --code-only    the code stage alone: no model, and weaker
 receipts fetch URL... --ledger ledger.json          read pages into a ledger
 receipts add page.html --url URL --ledger l.json    add a page you saved yourself; the ledger says it was supplied
@@ -17,10 +19,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 
-from . import Claim, Ledger, check_claims
+from . import Claim, Ledger, __version__, check_claims
 from .audit import audit
 from .backends import BackendError
 from .core import Report
@@ -28,13 +32,19 @@ from .fetch import FETCHERS, FetchError
 from .text import html_to_text
 
 
-def _load_claims(path: str) -> list[Claim]:
-    """Read claims from a JSON file: a list of objects, or an object with a "claims" list."""
-    raw = json.loads(Path(path).read_text())
+def _load_claims(path: str) -> tuple[list[Claim], list[str]]:
+    """Read claims from a JSON file: a list of objects, or an object with a "claims" list.
+
+    Returns the claims and, beside each, the address it names with "url" ("" when it names none).
+    """
+    try:
+        raw = json.loads(Path(path).read_text())
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{path}: not JSON ({e})") from e
     items = raw.get("claims") if isinstance(raw, dict) else raw
     if not isinstance(items, list) or not all(isinstance(c, dict) for c in items):
-        raise ValueError(f"{path}: expected a list of claims, each an object with text, quote, evidence_id and subject")
-    return [
+        raise ValueError(f"{path}: expected a list of claims, each an object with text, quote, url and subject")
+    claims = [
         Claim(
             id=str(c.get("id") or f"c{i + 1}"),
             text=str(c.get("text") or ""),
@@ -45,6 +55,34 @@ def _load_claims(path: str) -> list[Claim]:
         )
         for i, c in enumerate(items)
     ]
+    return claims, [str(c.get("url") or "").strip() for c in items]
+
+
+def _with_pages(claims: list[Claim], urls: list[str], ledger: Ledger) -> tuple[list[Claim], int]:
+    """Each claim that names its page by address, tied to that page in the ledger; and how many pages were read.
+
+    A page the ledger already holds is used as it was read. Any other is fetched by code, once. A page
+    that cannot be read leaves its claims without evidence, so they are cut, and the reason is kept.
+    An evidence_id on a claim wins over its url.
+    """
+    known = {e.url: e.id for e in ledger.values()}
+    failed: dict[str, str] = {}
+    read = 0
+    out = []
+    for claim, url in zip(claims, urls, strict=True):
+        if claim.evidence_id or not url:
+            out.append(claim)
+            continue
+        if url not in known and url not in failed:
+            try:
+                known[url] = ledger.add_url(url).id
+                read += 1
+                print(f"read {url}", file=sys.stderr)
+            except FetchError as e:
+                failed[url] = str(e)
+                print(f"could not read {url}: {e}", file=sys.stderr)
+        out.append(replace(claim, evidence_id=known.get(url) or f"{url} could not be read: {failed[url]}"))
+    return out, read
 
 
 CODE_ONLY_NOTE = (
@@ -60,6 +98,11 @@ def _backend(kind: str, model: str):
     """The model backend for a command: the local `claude` command, the Anthropic API, or an OpenAI-compatible API."""
     from .backends import AnthropicBackend, ClaudeCodeBackend, OpenAIBackend
 
+    if kind == "claude-code" and shutil.which("claude") is None:
+        raise BackendError(
+            "the claude command was not found. The reader runs on it by default: install Claude Code, or "
+            "use --backend anthropic or --backend openai, or pass --code-only for the code check alone"
+        )
     if kind == "openai":
         if model in ("haiku", "sonnet", "opus"):
             raise ValueError(f'"{model}" is a Claude model: with --backend openai, name a model of that API')
@@ -67,9 +110,23 @@ def _backend(kind: str, model: str):
     return ClaudeCodeBackend(model) if kind == "claude-code" else AnthropicBackend(model)
 
 
+def _claims_and_ledger(a: argparse.Namespace) -> tuple[list[Claim], Ledger]:
+    """The claims of a check and the pages they are checked against, reading the pages claims name by address."""
+    claims, urls = _load_claims(a.claims)
+    path = Path(a.ledger) if a.ledger else None
+    if not any(urls):
+        if path is None:
+            raise ValueError(f'{a.claims}: no claim names a page: give each claim a "url", or pass --ledger')
+        return claims, Ledger.load(path)
+    ledger = Ledger.load(path) if path and path.exists() else Ledger()
+    claims, read = _with_pages(claims, urls, ledger)
+    if path and read:
+        ledger.save(path)
+    return claims, ledger
+
+
 def _check(a: argparse.Namespace) -> int:
-    claims = _load_claims(a.claims)
-    ledger = Ledger.load(a.ledger)
+    claims, ledger = _claims_and_ledger(a)
     if a.code_only:
         report, stages = check_claims(claims, ledger, max_age_days=a.max_age_days), CODE_ONLY_NOTE
     else:
@@ -79,11 +136,18 @@ def _check(a: argparse.Namespace) -> int:
         report = check_with_reader(claims, ledger, reader, max_age_days=a.max_age_days)
         stages = f"code check, then reader ({reader.name}, prompt {READER_VERSION})"
     if a.json:
-        print(json.dumps(report.to_dict() | {"stages": stages}, indent=1))
+        out = report.to_dict()
+        for claim, row in zip(claims, out["verdicts"], strict=True):  # by position: two claims may share an id
+            page = ledger.get(claim.evidence_id)
+            row.update(text=claim.text, quote=claim.quote, fetched_at=page.fetched_at if page else "")
+        print(json.dumps(out | {"stages": stages}, indent=1))
         return _exit_code(report)
     for claim, v in zip(claims, report.verdicts, strict=True):  # by position: two claims may share an id
         print(f"{'PASS' if v.supported else 'CUT '} {v.claim_id}  {claim.text}")
-        if not v.supported:
+        if v.supported:
+            print(f'       "{" ".join(claim.quote.split())}"')
+            print(f"       {v.url}  read {ledger[claim.evidence_id].fetched_at[:10]}")
+        else:
             print(f"       {v.why}")
         if v.stale:
             print("       the page was read more than --max-age-days ago")
@@ -249,8 +313,11 @@ def _add_brief_command(sub) -> None:
 def _add_check_command(sub) -> None:
     """The `check` command and its options."""
     c = sub.add_parser("check", help="check claims against a ledger; exit 1 when any is unsupported")
-    c.add_argument("claims", help="a JSON file: a list of {id, text, quote, evidence_id, subject}")
-    c.add_argument("--ledger", required=True)
+    c.add_argument("claims", help="a JSON file: a list of {text, quote, url, subject}")
+    c.add_argument(
+        "--ledger",
+        help="pages already read; a claim may name one by evidence_id. Pages read for this check are added to it",
+    )
     c.add_argument("--max-age-days", type=int, help="flag claims whose page was read longer ago than this")
     c.add_argument("--json", action="store_true")
     c.add_argument("--code-only", action="store_true", help="skip the reader: no model, and a weaker check")
@@ -292,7 +359,7 @@ def _mcp(a: argparse.Namespace) -> int:
     try:
         return serve(None if a.code_only else _backend(a.backend, a.reader_model))
     except ImportError as e:
-        raise BackendError('the mcp package is not installed: pip install -e ".[mcp]"') from e
+        raise BackendError("the mcp package is not installed: pip install mcp") from e
 
 
 def _add_ledger_commands(sub) -> None:
@@ -321,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="receipts", description="Every claim carries a quote from a page that code fetched, or it is cut."
     )
+    p.add_argument("--version", action="version", version=f"receipts {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     _add_check_command(sub)
@@ -335,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
 
     _add_card_command(sub)
     _add_brief_command(sub)
-    m = sub.add_parser("mcp", help='serve the check over MCP (pip install -e ".[mcp]")')
+    m = sub.add_parser("mcp", help="serve the check over MCP (pip install mcp)")
     m.add_argument("--code-only", action="store_true", help="skip the reader: no model, and a weaker check")
     m.add_argument("--reader-model", default="haiku")
     m.add_argument("--backend", choices=BACKENDS, default="claude-code")

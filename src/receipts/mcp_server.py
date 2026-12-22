@@ -1,6 +1,6 @@
 """The check as an MCP server, so an agent can check its own claims before it answers.
 
-    pip install -e ".[mcp]"
+    pip install mcp
     receipts mcp               # stdio, both stages (the reader runs on the local `claude` command)
     receipts mcp --code-only   # the code check alone: no model, and weaker
 

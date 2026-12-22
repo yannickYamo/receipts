@@ -146,9 +146,17 @@ def _digit_figures(t: str, folded: bool = False) -> list[dict]:
 
 
 def _share_across_ranges(t: str, figures: list[dict]) -> None:
-    """In "5-15%", "$5 to 15" and "3 to 5 million", the kind and the scale belong to both ends."""
+    """In "5-15%", "$5 to 15" and "3 to 5 million", the kind and the scale belong to both ends.
+
+    Two things joined by "to" are not a range: ends that each have a kind of their own ("rose 12% to
+    $4.5 billion"), and a bare year before an amount ("in 2025 to $1.2 billion").
+    """
     for a, b in zip(figures, figures[1:], strict=False):
         if not _RANGE.fullmatch(t[a["span"][1] : b["span"][0]]):
+            continue
+        if a["kind"] and b["kind"] and a["kind"] != b["kind"]:
+            continue
+        if not a["kind"] and b["kind"] and a["scale"] == 1 and 1900 <= a["value"] <= 2100 and a["value"] % 1 == 0:
             continue
         a["kind"] = b["kind"] = a["kind"] or b["kind"]
         if a["scale"] == 1:
@@ -431,6 +439,9 @@ _BLOCK = {
 }
 
 
+_CODE_TAGS = {"pre", "code"}
+
+
 class _Text(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -438,8 +449,12 @@ class _Text(HTMLParser):
         self.title: list[str] = []
         self._skip = 0
         self._in_title = False
+        self._tag_since_text = False
+        self._code = 0  # inside <pre> or <code>, where a highlighter puts every token in an element
 
     def handle_starttag(self, tag, attrs):
+        self._tag_since_text = True
+        self._code += tag in _CODE_TAGS
         if tag == "title" and not self._skip:  # an <svg><title> is a label, not the page's title
             self._in_title = True
         elif tag in _SKIP:
@@ -448,6 +463,8 @@ class _Text(HTMLParser):
             self.out.append("\n")
 
     def handle_endtag(self, tag):
+        self._tag_since_text = True
+        self._code = max(0, self._code - (tag in _CODE_TAGS))
         if tag == "title":
             self._in_title = False
         elif tag in _SKIP:
@@ -459,7 +476,25 @@ class _Text(HTMLParser):
         if self._in_title:
             self.title.append(data)
         elif not self._skip:
+            if self._tag_since_text and not self._code and self.out and _touching(self.out[-1], data):
+                self.out.append(" ")
             self.out.append(data)
+            self._tag_since_text = False
+
+
+def _touching(before: str, after: str) -> bool:
+    """Do two elements' texts meet with no space where the page shows two words?
+
+    A page lays tiles out with styles, not with spaces: "billed annually" in one element and "Launch"
+    in the next arrive as "annuallyLaunch", and then neither is a whole word any quote can match. A
+    small letter or closing punctuation followed by a capital, across a tag, is such a seam, and it
+    gets a space. A space and not a line break: it must not end a sentence or make a whole line, which
+    could hide a "not" from the check or let a quote join one row's name to another row's price.
+    A digit is never a seam: "$425" and "Million" in two elements stay one figure. Inside one element
+    nothing changes ("PayPal"), and code is left as it is.
+    """
+    a, b = before[-1:], after[:1]
+    return b.isupper() and (a.islower() or a in "%.,:;!?)")
 
 
 def html_to_text(html: str) -> tuple[str, str]:

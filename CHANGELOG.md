@@ -1,6 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-22)
+
+The reader is the one measured in round 3 (prompt 3e63cca8). Round 3 was run on 0.2.0 and has not
+been run again; rounds 1 and 2 and both red-team sets replay to the same numbers on this version.
+
+### The check
+
+- Text of two page elements that touch is no longer one word. A pricing tile with "billed annually"
+  in one element and "Launch" in the next was read as "annuallyLaunch", so a quote copied from the
+  tile was cut as not on the page. The two now get a space between them, never a line break, so no
+  sentence ends there and no new line is made for a quote to join. A number and the scale after it
+  ("$425" then "Million") stay together, and code blocks are left as they are. Nine live pricing
+  pages had between 4 and 116 such words each.
+- A share and a total joined by "to" are two figures, and so are a year and an amount: "grew 25% in
+  2025 to $1.2 billion" was read as a range, which gave the year a currency and a scale, and a true
+  claim that reworded the sentence was cut. Every other range is read as before.
+
+### The command line
+
+- A claim can name its page by `url`, and `receipts check claims.json` reads the pages itself, each
+  once. `--ledger` is no longer needed; with it, the pages read are kept and not read again. A page
+  that cannot be read cuts its claims, with the reason. The README has the prompt that asks an agent
+  for claims in this shape.
+- `receipts check` prints each claim that stands with its quote, its page and the date it was read.
+  `--json` carries the claim's text, its quote and the date too.
+- Without the `claude` command the check stops before any work and names the three other ways to
+  run. It used to cut every claim, one error line each.
+- A claims file that is not JSON is named in the error. `receipts --version`.
+- The hints for a missing package work without a checkout: `pip install mcp`, `pip install anthropic`.
+- The README shows the claims file and where a page's id comes from, and its install line is the
+  version that has the commands it describes.
+
+### Since 0.2.0
 
 - `receipts brief`: a brief on a company before you write to it. Code picks the pages from the
   company's own site, a model lists signals with quotes, and each signal goes through the code check
