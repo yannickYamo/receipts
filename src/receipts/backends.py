@@ -2,7 +2,7 @@
 
   ScriptedBackend     answers from a list, for tests: no model, no network
   ClaudeCodeBackend   the local `claude` command in print mode, for running on a Claude Code login
-  AnthropicBackend    the Anthropic API (pip install -e ".[anthropic]"); needs credentials
+  AnthropicBackend    the Anthropic API (pip install anthropic); needs credentials
   OpenAIBackend       any API that speaks OpenAI's chat completions: OpenAI, xAI and others; needs a key
 
 The check does not care which model wrote a claim, and the reader can be any of these. The reader's
@@ -176,7 +176,7 @@ class AnthropicBackend:
             try:
                 import anthropic  # an optional dependency  # pyright: ignore[reportMissingImports]
             except ImportError as e:
-                raise BackendError('the anthropic package is not installed: pip install -e ".[anthropic]"') from e
+                raise BackendError("the anthropic package is not installed: pip install anthropic") from e
             try:
                 client = anthropic.Anthropic()
             except Exception as e:  # no credentials

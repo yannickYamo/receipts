@@ -29,7 +29,7 @@ If your agent's output only ever gets read by you, and nobody acts on it, you pr
 ## How to use it
 
 ```bash
-pip install "git+https://github.com/yannickYamo/receipts@v0.2.0"
+pip install "git+https://github.com/yannickYamo/receipts@v0.3.0"
 ```
 
 To work on it, or to run the evals, clone it and `pip install -e ".[dev,mcp]"`.
@@ -38,21 +38,43 @@ To work on it, or to run the evals, clone it and `pip install -e ".[dev,mcp]"`.
 
 There's a `--code-only` flag: no model, runs anywhere, free. It's weaker, and that stage alone failed its own test, so the output says so when you use it.
 
-The CLI exits 1 when any claim is unsupported, so it can stop a pipeline. It exits 3, and says why, when the reader gave no answer:
+Read a page into a ledger. The first thing printed is the page's id:
 
 ```bash
 receipts fetch https://www.freshworks.com/freshdesk/pricing/ --ledger ledger.json
+```
+
+```text
+e5db17199  https://www.freshworks.com/freshdesk/pricing/  (8,389 characters)
+```
+
+The claims are a JSON file, and this is the shape to ask your agent for. Each claim has the sentence, a quote copied from the page, the id of that page, and the product or company it is about. A claim with no `subject` is cut. A quote that joins two lines of a table puts ` ... ` between them, in the order the page has them:
+
+```json
+[
+ {"id": "a", "text": "Freshdesk Growth costs $19 per agent per month, billed annually.",
+  "quote": "Growth ... $19 /agent/month, billed annually", "evidence_id": "e5db17199", "subject": "Freshdesk"},
+ {"id": "b", "text": "Freshdesk Growth costs $15 per agent per month, billed annually.",
+  "quote": "Growth ... $19 /agent/month, billed annually", "evidence_id": "e5db17199", "subject": "Freshdesk"}
+]
+```
+
+```bash
 receipts check claims.json --ledger ledger.json
 ```
 
 ```text
-PASS a  Freshdesk Growth plan costs $19/agent/month, billed annually.
-CUT  b  Freshdesk Growth plan costs $15/agent/month, billed annually.
+PASS a  Freshdesk Growth costs $19 per agent per month, billed annually.
+       "Growth ... $19 /agent/month, billed annually"
+       https://www.freshworks.com/freshdesk/pricing/  read 2026-12-22
+CUT  b  Freshdesk Growth costs $15 per agent per month, billed annually.
        the claim states a figure the quote does not (15)
 
 1 of 2 supported, 1 cut
 code check, then reader (claude-code (haiku), prompt 3e63cca8)
 ```
+
+The CLI exits 1 when any claim is unsupported, so it can stop a pipeline. It exits 3, and says why, when the reader gave no answer. `--json` gives the same result as data, each claim with its quote, its link and the date the page was read.
 
 From Python:
 
@@ -190,7 +212,7 @@ Some pages can't be read, and it doesn't try to get round a site that says no. T
 
 A ledger file is trusted input. Loading refuses page text that no longer matches its hash, which catches an edit or a damaged file, but whoever can edit the text can edit the hash. The MCP server fetches addresses a model chose; private and local addresses are refused, and the connection goes to the address that was checked, so a host can't answer one thing to the check and another to the fetch.
 
-What was tested, what passed and what failed, with the failures kept in, is in [EVALS.md](EVALS.md). The results for the reader in this version are round 3, and EVALS.md says which reader each number is for.
+What was tested, what passed and what failed, with the failures kept in, is in [EVALS.md](EVALS.md). The reader in this version is the one round 3 measured, and EVALS.md says which reader each number is for. Round 3 was run on 0.2.0. Two fixes since then make the code check keep true claims it used to cut, both listed in [CHANGELOG.md](CHANGELOG.md). The saved sets give the same numbers with them, and round 3 has not been run again.
 
 ## Structure
 

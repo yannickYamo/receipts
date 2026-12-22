@@ -1,6 +1,6 @@
 # Backlog
 
-What is deliberately not in 0.2.0. Each needs a measurement of its own before it ships.
+What is deliberately not in 0.3.0. Each needs a measurement of its own before it ships.
 
 - A decision model as the reader. The reader's job is one yes/no question, and models built to decide
   answer it with a probability, which turns the reader's strictness into a number the caller sets.

@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
-from . import Claim, Ledger, check_claims
+from . import Claim, Ledger, __version__, check_claims
 from .audit import audit
 from .backends import BackendError
 from .core import Report
@@ -30,7 +31,10 @@ from .text import html_to_text
 
 def _load_claims(path: str) -> list[Claim]:
     """Read claims from a JSON file: a list of objects, or an object with a "claims" list."""
-    raw = json.loads(Path(path).read_text())
+    try:
+        raw = json.loads(Path(path).read_text())
+    except json.JSONDecodeError as e:
+        raise ValueError(f"{path}: not JSON ({e})") from e
     items = raw.get("claims") if isinstance(raw, dict) else raw
     if not isinstance(items, list) or not all(isinstance(c, dict) for c in items):
         raise ValueError(f"{path}: expected a list of claims, each an object with text, quote, evidence_id and subject")
@@ -60,6 +64,11 @@ def _backend(kind: str, model: str):
     """The model backend for a command: the local `claude` command, the Anthropic API, or an OpenAI-compatible API."""
     from .backends import AnthropicBackend, ClaudeCodeBackend, OpenAIBackend
 
+    if kind == "claude-code" and shutil.which("claude") is None:
+        raise BackendError(
+            "the claude command was not found. The reader runs on it by default: install Claude Code, or "
+            "use --backend anthropic or --backend openai, or pass --code-only for the code check alone"
+        )
     if kind == "openai":
         if model in ("haiku", "sonnet", "opus"):
             raise ValueError(f'"{model}" is a Claude model: with --backend openai, name a model of that API')
@@ -79,11 +88,18 @@ def _check(a: argparse.Namespace) -> int:
         report = check_with_reader(claims, ledger, reader, max_age_days=a.max_age_days)
         stages = f"code check, then reader ({reader.name}, prompt {READER_VERSION})"
     if a.json:
-        print(json.dumps(report.to_dict() | {"stages": stages}, indent=1))
+        out = report.to_dict()
+        for claim, row in zip(claims, out["verdicts"], strict=True):  # by position: two claims may share an id
+            page = ledger.get(claim.evidence_id)
+            row.update(text=claim.text, quote=claim.quote, fetched_at=page.fetched_at if page else "")
+        print(json.dumps(out | {"stages": stages}, indent=1))
         return _exit_code(report)
     for claim, v in zip(claims, report.verdicts, strict=True):  # by position: two claims may share an id
         print(f"{'PASS' if v.supported else 'CUT '} {v.claim_id}  {claim.text}")
-        if not v.supported:
+        if v.supported:
+            print(f'       "{" ".join(claim.quote.split())}"')
+            print(f"       {v.url}  read {ledger[claim.evidence_id].fetched_at[:10]}")
+        else:
             print(f"       {v.why}")
         if v.stale:
             print("       the page was read more than --max-age-days ago")
@@ -292,7 +308,7 @@ def _mcp(a: argparse.Namespace) -> int:
     try:
         return serve(None if a.code_only else _backend(a.backend, a.reader_model))
     except ImportError as e:
-        raise BackendError('the mcp package is not installed: pip install -e ".[mcp]"') from e
+        raise BackendError("the mcp package is not installed: pip install mcp") from e
 
 
 def _add_ledger_commands(sub) -> None:
@@ -321,6 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         prog="receipts", description="Every claim carries a quote from a page that code fetched, or it is cut."
     )
+    p.add_argument("--version", action="version", version=f"receipts {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
     _add_check_command(sub)
@@ -335,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
 
     _add_card_command(sub)
     _add_brief_command(sub)
-    m = sub.add_parser("mcp", help='serve the check over MCP (pip install -e ".[mcp]")')
+    m = sub.add_parser("mcp", help="serve the check over MCP (pip install mcp)")
     m.add_argument("--code-only", action="store_true", help="skip the reader: no model, and a weaker check")
     m.add_argument("--reader-model", default="haiku")
     m.add_argument("--backend", choices=BACKENDS, default="claude-code")
